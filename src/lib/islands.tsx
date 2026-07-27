@@ -133,6 +133,12 @@ export async function renderIslands(
   })
 }
 
+// `collectMany` identifies island elements by a `Symbol.for` tag rather than by
+// reference, so that a bundler instantiating the module twice does not break
+// it. This component is a different function from the runtime's marker, so it
+// has to carry the same tag or its children are not recognised as slot fills.
+;(Island as unknown as Record<symbol, boolean>)[Symbol.for('next.island.component')] = true
+
 export function storeSnapshot(values: Record<string, unknown>): string {
   return serializeSnapshot(values)
 }
