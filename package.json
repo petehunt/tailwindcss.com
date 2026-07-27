@@ -7,7 +7,9 @@
     "build": "node scripts/rust-build.mjs && next build && node scripts/rust-build.mjs",
     "start": "next start",
     "lint": "eslint .",
-    "format": "prettier --write \"**/*.{js,jsx,ts,tsx,mdx}\""
+    "format": "prettier --write \"**/*.{js,jsx,ts,tsx,mdx}\"",
+    "build:edge": "cd rust && cargo build --release -p app-edge",
+    "start:edge": "PORT=$((${PORT:-3000}+1000)) next start & until curl -sf -o /dev/null http://127.0.0.1:$((${PORT:-3000}+1000))/; do sleep 0.3; done; UPSTREAM_PORT=$((${PORT:-3000}+1000)) exec ./rust/target/release/app-edge"
   },
   "dependencies": {
     "@docsearch/react": "^3.9.0",

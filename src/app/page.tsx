@@ -16,6 +16,7 @@
 import { FooterMeta } from '@/components/footer'
 import GridContainer from '@/components/grid-container'
 import { Header } from '@/components/header'
+import IslandBoot from '@/components/islands/boot'
 import { ExplainerDemo } from '@/components/home/explainer-section'
 import Hero from '@/components/home/hero'
 import TailwindUiSection from '@/components/home/tailwind-ui-section'
@@ -101,7 +102,7 @@ export default async function Home() {
         <input type="text" tabIndex={-1} />
       </div>
       <div dangerouslySetInnerHTML={{ __html: storeSnapshot({}) }} />
-      <script type="module" src="/island-client.mjs" defer />
+      <IslandBoot />
     </div>
   )
 }

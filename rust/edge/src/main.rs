@@ -219,7 +219,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             // a fresh TCP handshake and the edge looks like the bottleneck.
             .pool_idle_timeout(std::time::Duration::from_secs(30))
             .pool_max_idle_per_host(64)
-            .build_http(),
+            .build({
+                let mut c = hyper_util::client::legacy::connect::HttpConnector::new();
+                // Same reasoning for the upstream leg.
+                c.set_nodelay(true);
+                c
+            }),
         authority: format!("127.0.0.1:{upstream_port}"),
     }));
 
@@ -243,6 +248,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     loop {
         let (stream, _) = listener.accept().await?;
+        // Without this, small responses sit in the kernel waiting for an ACK
+        // that the peer is delaying — Nagle interacting with delayed ACK, worth
+        // ~40ms per request. It only shows at low concurrency: under load there
+        // is always more data queued, so the stall never happens. Node sets
+        // this on every socket by default; hyper leaves it to the caller.
+        let _ = stream.set_nodelay(true);
         let io = TokioIo::new(stream);
         tokio::spawn(async move {
             if let Err(e) = http1::Builder::new()

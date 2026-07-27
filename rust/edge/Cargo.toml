@@ -3,10 +3,9 @@ name = "app-edge"
 version.workspace = true
 edition.workspace = true
 
-# Not a Next target: this is the front door, not something Next loads.
-[package.metadata.next]
-target = "server"
-
+# Deliberately no [package.metadata.next]: this is the front door, not
+# something Next loads. The build task only compiles crates that declare a
+# target, so the edge is built separately.
 [[bin]]
 name = "app-edge"
 path = "src/main.rs"
