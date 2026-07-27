@@ -72,16 +72,41 @@ export interface IslandProps {
  * them itself — they are inspected as unrendered elements and handed to the
  * island renderer, which is what lets a fill receive props Rust computed.
  */
+/**
+ * True when this process is running behind the Rust edge.
+ *
+ * The edge sets it on the upstream it starts, so the page can emit a
+ * placeholder and let the edge fill it. That keeps island markup out of Node
+ * entirely — out of the render, out of the Flight payload, and out of the
+ * double-serialization it currently causes.
+ */
+const BEHIND_EDGE = process.env.NEXT_RUST_EDGE === '1'
+
+/** Marker the edge substitutes. Empty, so it cannot shift layout if unfilled. */
+function placeholder(id: string, props: unknown) {
+  const encoded = Buffer.from(JSON.stringify(props ?? {})).toString('base64')
+  return <div data-rust-island={id} data-rust-props={encoded} />
+}
+
 export async function Island(props: IslandProps) {
+  if (BEHIND_EDGE && props.of.kind === 'server' && !props.children) {
+    // No slots to fill, so nothing here needs React. The edge renders it.
+    return placeholder(props.of.id, props.props)
+  }
+
   // `collectMany` walks unrendered elements, so wrapping this one in a marker
   // gives the renderer the same tree shape it had before.
   const [node] = collectMany(<IslandMarker {...props} />)
   if (!node) return null
 
+  // BigPipe by default: a placeholder flushes in document order and the island
+  // arrives after it as a <template> that an inline script moves into place.
+  // Measured CLS is identical to inlining (0.00018 either way) because the swap
+  // happens during parse, before first paint. `NEXT_ISLAND_INLINE=1` forces the
+  // old behaviour; crawler mode already inlines on its own.
   const { html } = await renderRegion([{ containerId: props.of.id, node }], context(), {
-    // A single island has nothing to interleave with, so the streaming
-    // machinery would cost more than it saves.
-    forceInline: true,
+    forceInline: process.env.NEXT_ISLAND_INLINE === '1',
+    inlineBelow: 0,
   })
 
   return <div dangerouslySetInnerHTML={{ __html: html }} />

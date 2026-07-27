@@ -104,8 +104,30 @@ async fn proxy(up: &Upstream, req: Request<Incoming>) -> Response<BoxBody> {
 
     match up.client.request(forwarded).await {
         Ok(res) => {
-            let (parts, body) = res.into_parts();
-            Response::from_parts(parts, body.map_err(|e| panic!("upstream body: {e}")).boxed())
+            let (mut parts, body) = res.into_parts();
+
+            let is_html = parts
+                .headers
+                .get(hyper::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("text/html"));
+
+            if !is_html {
+                return Response::from_parts(
+                    parts,
+                    body.map_err(|e| panic!("upstream body: {e}")).boxed(),
+                );
+            }
+
+            let collected = match body.collect().await {
+                Ok(c) => c.to_bytes(),
+                Err(_) => return error(StatusCode::BAD_GATEWAY, "upstream body failed"),
+            };
+            let spliced = splice_islands(collected).await;
+
+            // The body changed length, so a stale content-length would truncate it.
+            parts.headers.remove(hyper::header::CONTENT_LENGTH);
+            Response::from_parts(parts, full(spliced))
         }
         Err(e) => error(StatusCode::BAD_GATEWAY, format!("upstream unreachable: {e}")),
     }
@@ -117,6 +139,97 @@ fn error(status: StatusCode, message: impl Into<Bytes>) -> Response<BoxBody> {
         .header("content-type", "text/plain; charset=utf-8")
         .body(full(message))
         .expect("static error response")
+}
+
+/// Substitutes island placeholders in a proxied HTML response.
+///
+/// Next emits `<div data-rust-island="id" data-rust-props="base64"></div>` and
+/// nothing else — the island markup never enters the React tree, so it is not
+/// serialized into the Flight payload, and there is no second copy of it in the
+/// document. The edge fills each placeholder on the way out, in document order,
+/// so the browser never sees a hole and nothing reflows.
+///
+/// The body is buffered rather than streamed. A placeholder can straddle a
+/// chunk boundary, and carrying a partial match across chunks is only worth the
+/// complexity if the upstream streams meaningfully — these pages are
+/// prerendered, so Next hands over the whole document at once anyway.
+async fn splice_islands(body: Bytes) -> Bytes {
+    let Ok(text) = std::str::from_utf8(&body) else { return body };
+    if !text.contains("data-rust-island=") {
+        return body;
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some(start) = rest.find("<div data-rust-island=\"") {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+
+        // The placeholder is always self-closed by React as `></div>`.
+        let Some(end) = tail.find("></div>") else {
+            out.push_str(tail);
+            return Bytes::from(out);
+        };
+        let tag = &tail[..end];
+        rest = &tail[end + "></div>".len()..];
+
+        match (attr(tag, "data-rust-island"), attr(tag, "data-rust-props")) {
+            (Some(id), Some(encoded)) => match render_island_html(id, encoded).await {
+                Some(html) => out.push_str(&html),
+                // A failed island leaves nothing behind rather than a broken
+                // placeholder; the page is still coherent without it.
+                None => eprintln!("[next:rust] island `{id}` failed to render"),
+            },
+            _ => out.push_str(tag),
+        }
+    }
+
+    out.push_str(rest);
+    Bytes::from(out)
+}
+
+/// Reads `name="value"` out of a tag fragment.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!("{name}=\"");
+    let at = tag.find(&key)? + key.len();
+    let end = tag[at..].find('"')? + at;
+    Some(&tag[at..end])
+}
+
+/// Rendered islands, keyed on id + encoded props.
+///
+/// An island is a pure function of its props, so the same placeholder always
+/// produces the same HTML. Without this the edge re-renders all five on every
+/// request, which is most of what splicing costs.
+static ISLAND_CACHE: std::sync::LazyLock<
+    std::sync::RwLock<std::collections::HashMap<String, String>>,
+> = std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
+
+async fn render_island_html(id: &str, props_b64: &str) -> Option<String> {
+    let key = format!("{id}:{props_b64}");
+    if let Some(hit) = ISLAND_CACHE.read().ok()?.get(&key) {
+        return Some(hit.clone());
+    }
+    use base64::Engine as _;
+    let raw = base64::engine::general_purpose::STANDARD.decode(props_b64).ok()?;
+    let props: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+
+    let fragment = next_rs::island::render(id, props).await.ok()?;
+    let mut html = String::new();
+    for segment in &fragment.segments {
+        match segment {
+            next_rs::Segment::Html { html: h } => html.push_str(h),
+            // A slot means the island needed React, so Next should not have
+            // emitted a placeholder for it. Nothing sensible to put here.
+            next_rs::Segment::Slot(_) => return None,
+        }
+    }
+
+    if let Ok(mut cache) = ISLAND_CACHE.write() {
+        cache.insert(key, html.clone());
+    }
+    Some(html)
 }
 
 /// Serves a slotless island straight from the edge.
