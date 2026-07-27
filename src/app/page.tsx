@@ -21,7 +21,7 @@ import { ExplainerDemo } from '@/components/home/explainer-section'
 import Hero from '@/components/home/hero'
 import TailwindUiSection from '@/components/home/tailwind-ui-section'
 import { WhyTailwindBento } from '@/components/home/why-tailwind-css-section'
-import { Island, renderIslands, storeSnapshot } from '@/lib/islands'
+import { Island, storeSnapshot } from '@/lib/islands'
 import { getHomepageSponsors } from '@/lib/sponsors'
 import {
   BuildAnything,
@@ -45,23 +45,6 @@ export default async function Home() {
   // request while the React version it is compared against is ISR-cached.
   // Crawler mode needs the user agent, so it belongs on the streaming path,
   // not on a page that can be prerendered.
-  // Both islands render in one batch, so a slow one does not delay a fast one.
-  const { html: partnersHtml } = await renderIslands(
-    <Island of={Partners} props={{ sponsors }} />,
-    { forceInline: true }
-  )
-  const { html: footerHtml } = await renderIslands(<Island of={FooterSitemap} />, { forceInline: true })
-  // 14 `next/image` logos, rendered by Rust through the same optimizer.
-  const { html: buildAnythingHtml } = await renderIslands(<Island of={BuildAnything} />, {
-    forceInline: true,
-  })
-  const { html: explainerHtml } = await renderIslands(<Island of={Explainer} />, {
-    forceInline: true,
-  })
-  const { html: whyTailwindHtml } = await renderIslands(<Island of={WhyTailwind} />, {
-    forceInline: true,
-  })
-
   return (
     <div className="max-w-screen overflow-x-hidden">
       <div className="fixed inset-x-0 top-0 z-10 border-b border-black/5 dark:border-white/10">
@@ -74,15 +57,15 @@ export default async function Home() {
         <div className="grid gap-24 pb-24 text-gray-950 sm:gap-40 md:pb-40 dark:text-white">
           <Hero />
           {/* Rust island: a list of sponsors is markup over data. */}
-          <div dangerouslySetInnerHTML={{ __html: partnersHtml }} />
+          <Island of={Partners} props={{ sponsors }} />
           {/* Rust island for the section chrome; the bento grid stays React. */}
-          <div dangerouslySetInnerHTML={{ __html: whyTailwindHtml }} />
+          <Island of={WhyTailwind} />
           <WhyTailwindBento />
           {/* Rust island for the section chrome; the animated demo stays React. */}
-          <div dangerouslySetInnerHTML={{ __html: explainerHtml }} />
+          <Island of={Explainer} />
           <ExplainerDemo />
           {/* Rust island: a logo wall is markup over image metadata. */}
-          <div dangerouslySetInnerHTML={{ __html: buildAnythingHtml }} />
+          <Island of={BuildAnything} />
           <TailwindUiSection />
         </div>
 
@@ -91,7 +74,7 @@ export default async function Home() {
 
         <GridContainer className="col-start-1 row-start-3 md:col-start-2">
           {/* Rust island: the sitemap is a static link table. */}
-          <div dangerouslySetInnerHTML={{ __html: footerHtml }} />
+          <Island of={FooterSitemap} />
         </GridContainer>
 
         <div className="col-start-1 row-start-5 grid md:col-start-2">
