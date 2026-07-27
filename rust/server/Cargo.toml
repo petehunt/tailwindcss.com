@@ -1,0 +1,31 @@
+[package]
+name = "app-server"
+version.workspace = true
+edition.workspace = true
+
+[package.metadata.next]
+target = "server"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+app-shared = { path = "../shared" }
+next-rs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+maud = "0.27"
+napi = { version = "2", default-features = false, features = ["napi4", "async"], optional = true }
+napi-derive = { version = "2", optional = true }
+next-napi = { workspace = true, optional = true }
+
+[features]
+# On by default so `cargo build` produces a loadable addon. The edge binary
+# links this crate as a plain rlib and turns it off: napi's symbols are supplied
+# by the Node process at runtime, so they cannot be resolved in a standalone
+# executable.
+default = ["napi-addon"]
+napi-addon = ["dep:napi", "dep:napi-derive", "dep:next-napi"]
+
+[build-dependencies]
+napi-build = "2"

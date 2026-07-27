@@ -1,4 +1,11 @@
 @import "tailwindcss" theme(static);
+
+/* Tailwind's automatic detection only walks the JS source tree, so utilities
+   that appear solely inside Rust islands would be dropped from the stylesheet.
+   These two globs are what make a class written in `view!`/`html!` — or in the
+   HTML generated from it — survive into the build. */
+@source "../../rust/server/src/**/*.rs";
+@source "../../rust/generated/**/*.rs";
 @import "./search.css";
 @import "./typography.css" layer(components);
 

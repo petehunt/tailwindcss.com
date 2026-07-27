@@ -1,0 +1,262 @@
+//! Rust in front of Node, rather than behind it.
+//!
+//! The first arrangement had Rust reachable only *through* Next: a request hit
+//! Node's HTTP stack, went through the app router, crossed N-API as JSON with a
+//! base64 body, ran in Rust, and came back out the same way. Every Rust
+//! response paid for the whole Node pipeline plus two serializations — so Rust
+//! could not be faster than Node at anything, by construction.
+//!
+//! Inverted, Rust terminates the connection. Requests it owns are answered
+//! without Node existing on the path at all; everything else is proxied
+//! upstream. Node keeps rendering React, and stops being a tax on the routes it
+//! is not involved in.
+//!
+//! ```text
+//!   before:  client → Node → N-API → Rust → N-API → Node → client
+//!   after:   client → Rust → client                    (Rust routes)
+//!            client → Rust → Node → Rust → client      (everything else)
+//! ```
+
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::time::Instant;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use tokio::net::TcpListener;
+
+type BoxBody = http_body_util::combinators::BoxBody<Bytes, hyper::Error>;
+
+fn full(body: impl Into<Bytes>) -> BoxBody {
+    Full::new(body.into()).map_err(|e| match e {}).boxed()
+}
+
+/// Matches a concrete path against a registered route pattern.
+///
+/// Patterns come from `#[next::route]` and use `{name}` for a single segment,
+/// the same spelling the file-based router uses.
+fn matches(pattern: &str, path: &str) -> bool {
+    let mut p = pattern.split('/');
+    let mut a = path.split('/');
+    loop {
+        match (p.next(), a.next()) {
+            (None, None) => return true,
+            (Some(pp), Some(aa)) => {
+                let is_param = pp.starts_with('{') && pp.ends_with('}');
+                if !is_param && pp != aa {
+                    return false;
+                }
+                if is_param && aa.is_empty() {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn rust_route_for(method: &str, path: &str) -> Option<&'static str> {
+    next_rs::route::routes()
+        .into_iter()
+        .find(|r| r.method == method && matches(r.path, path))
+        .map(|r| r.path)
+}
+
+struct Upstream {
+    client: Client<hyper_util::client::legacy::connect::HttpConnector, BoxBody>,
+    authority: String,
+}
+
+/// Forwards a request to the Next server and streams the response back.
+async fn proxy(up: &Upstream, req: Request<Incoming>) -> Response<BoxBody> {
+    let (parts, body) = req.into_parts();
+    let path_and_query = parts
+        .uri
+        .path_and_query()
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_else(|| "/".to_owned());
+
+    let uri = format!("http://{}{}", up.authority, path_and_query);
+    let collected = match body.collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => Bytes::new(),
+    };
+
+    let mut builder = Request::builder().method(parts.method.clone()).uri(uri);
+    for (name, value) in &parts.headers {
+        // `host` must name the upstream, not us, or Next builds wrong URLs.
+        if name == hyper::header::HOST {
+            continue;
+        }
+        builder = builder.header(name, value);
+    }
+
+    let forwarded = match builder.body(full(collected)) {
+        Ok(r) => r,
+        Err(_) => return error(StatusCode::BAD_GATEWAY, "bad upstream request"),
+    };
+
+    match up.client.request(forwarded).await {
+        Ok(res) => {
+            let (parts, body) = res.into_parts();
+            Response::from_parts(parts, body.map_err(|e| panic!("upstream body: {e}")).boxed())
+        }
+        Err(e) => error(StatusCode::BAD_GATEWAY, format!("upstream unreachable: {e}")),
+    }
+}
+
+fn error(status: StatusCode, message: impl Into<Bytes>) -> Response<BoxBody> {
+    Response::builder()
+        .status(status)
+        .header("content-type", "text/plain; charset=utf-8")
+        .body(full(message))
+        .expect("static error response")
+}
+
+/// Serves a slotless island straight from the edge.
+///
+/// An island whose slots are all filled by React needs React somewhere. One
+/// with no slots needs nothing but Rust — its fragment is already complete
+/// HTML — so Node never has to be involved. Six of this app's eight islands are
+/// in that category.
+async fn serve_island(id: &str) -> Option<Response<BoxBody>> {
+    let def = next_rs::island::find(id)?;
+    if !def.slots.is_empty() {
+        return None; // needs React to fill a slot; not ours to answer
+    }
+
+    let started = Instant::now();
+    let fragment = next_rs::island::render(id, serde_json::Value::Object(Default::default()))
+        .await
+        .ok()?;
+
+    let mut html = String::new();
+    for segment in &fragment.segments {
+        if let next_rs::Segment::Html { html: h } = segment {
+            html.push_str(h);
+        }
+    }
+
+    Some(
+        Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/html; charset=utf-8")
+            .header("x-rust-island", id.to_owned())
+            .header("x-rust-us", started.elapsed().as_micros().to_string())
+            .body(full(html))
+            .ok()?,
+    )
+}
+
+async fn handle(
+    up: &'static Upstream,
+    req: Request<Incoming>,
+) -> Result<Response<BoxBody>, Infallible> {
+    let method = req.method().as_str().to_owned();
+    let path = req.uri().path().to_owned();
+
+    // `/_island/<id>` — a slotless island, rendered and served without Node.
+    if let Some(id) = path.strip_prefix("/_island/") {
+        if let Some(res) = serve_island(id).await {
+            return Ok(res);
+        }
+    }
+
+    // Does Rust own this route? If so Node never sees the request.
+    let Some(pattern) = rust_route_for(&method, &path) else {
+        return Ok(proxy(up, req).await);
+    };
+
+    let started = Instant::now();
+    let (parts, body) = req.into_parts();
+    let bytes = body.collect().await.map(|c| c.to_bytes()).unwrap_or_default();
+
+    let mut builder = next_rs::route::Request::builder()
+        .method(parts.method.as_str())
+        .uri(parts.uri.to_string());
+    for (name, value) in &parts.headers {
+        builder = builder.header(name.as_str(), value.as_bytes());
+    }
+    let inner = match builder.body(bytes.to_vec()) {
+        Ok(r) => r,
+        Err(_) => return Ok(error(StatusCode::BAD_REQUEST, "malformed request")),
+    };
+
+    match next_rs::route::dispatch(pattern, &method, inner).await {
+        Ok(res) => {
+            let (rparts, rbody) = res.into_parts();
+            let mut out = Response::builder().status(rparts.status);
+            for (name, value) in &rparts.headers {
+                out = out.header(name, value);
+            }
+            // Cheap to add and it makes the routing decision visible in a
+            // response, which is otherwise invisible from the client side.
+            out = out.header("x-rust-route", pattern);
+            out = out.header("x-rust-us", started.elapsed().as_micros().to_string());
+            Ok(out.body(full(rbody)).unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "encode failed")))
+        }
+        Err(e) => Ok(error(StatusCode::INTERNAL_SERVER_ERROR, e.message)),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000);
+    let upstream_port: u16 = std::env::var("UPSTREAM_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(port + 1000);
+
+    let up: &'static Upstream = Box::leak(Box::new(Upstream {
+        client: Client::builder(TokioExecutor::new())
+            // Keep-alive to Node matters: without it every proxied request pays
+            // a fresh TCP handshake and the edge looks like the bottleneck.
+            .pool_idle_timeout(std::time::Duration::from_secs(30))
+            .pool_max_idle_per_host(64)
+            .build_http(),
+        authority: format!("127.0.0.1:{upstream_port}"),
+    }));
+
+    // Force the linker to keep `app-server`'s registrations; see `feeds::linked`.
+    let posts = app_server::feeds::linked();
+
+    let owned: Vec<String> = next_rs::route::routes()
+        .into_iter()
+        .map(|r| format!("{} {}", r.method, r.path))
+        .collect();
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = TcpListener::bind(addr).await?;
+    eprintln!(
+        "[next:rust] edge on http://{addr}, upstream 127.0.0.1:{upstream_port}\n\
+         [next:rust] serving {} route(s) directly: {}",
+        owned.len(),
+        if owned.is_empty() { "(none)".to_owned() } else { owned.join(", ") }
+    );
+    eprintln!("[next:rust] {posts} blog posts compiled in");
+
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let io = TokioIo::new(stream);
+        tokio::spawn(async move {
+            if let Err(e) = http1::Builder::new()
+                .keep_alive(true)
+                .serve_connection(io, service_fn(move |req| handle(up, req)))
+                .await
+            {
+                // A client hanging up mid-response is normal, not an error worth
+                // logging on every occurrence.
+                let msg = e.to_string();
+                if !msg.contains("connection reset") && !msg.contains("broken pipe") {
+                    eprintln!("[next:rust] connection error: {e}");
+                }
+            }
+        });
+    }
+}

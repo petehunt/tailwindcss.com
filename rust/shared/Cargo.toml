@@ -1,0 +1,13 @@
+[package]
+name = "app-shared"
+version.workspace = true
+edition.workspace = true
+
+# Types that cross any boundary. Compiled for both targets, and the only crate
+# both sides may depend on.
+[package.metadata.next]
+target = "shared"
+
+[dependencies]
+next-rs = { workspace = true, default-features = false }
+serde.workspace = true

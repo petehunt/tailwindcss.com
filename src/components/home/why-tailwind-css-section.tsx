@@ -80,7 +80,26 @@ export default function WhyTailwindCssSection() {
         </p>
       </GridContainer>
 
-      <GridContainer className="mt-16">
+    </div>
+  );
+}
+
+function Code({ children }: { children: ReactNode }) {
+  return <div className="font-mono text-[13px]/7 text-gray-950 dark:text-white">{children}</div>;
+}
+
+
+/**
+ * The bento grid, hoisted out of `WhyTailwindCssSection`.
+ *
+ * The section's heading and copy are markup over constants and now render in a
+ * Rust island. This grid stays React: its twelve cells interleave static
+ * content with five genuinely interactive demos (resizable, autoscroll, 3D
+ * transforms, transitions, dark mode), and several cells are async Server
+ * Components that run Tailwind at render time.
+ */
+export function WhyTailwindBento() {
+  return (
         <div className="grid w-full grid-flow-dense grid-cols-30 gap-2 bg-gray-950/5 p-2 dark:bg-white/10">
           <BentoItem className="col-span-full">
             <BentoHeader>
@@ -799,11 +818,5 @@ export default function WhyTailwindCssSection() {
             </BentoBody>
           </BentoItem>
         </div>
-      </GridContainer>
-    </div>
   );
-}
-
-function Code({ children }: { children: ReactNode }) {
-  return <div className="font-mono text-[13px]/7 text-gray-950 dark:text-white">{children}</div>;
 }

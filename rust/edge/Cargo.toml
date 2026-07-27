@@ -1,0 +1,22 @@
+[package]
+name = "app-edge"
+version.workspace = true
+edition.workspace = true
+
+# Not a Next target: this is the front door, not something Next loads.
+[package.metadata.next]
+target = "server"
+
+[[bin]]
+name = "app-edge"
+path = "src/main.rs"
+
+[dependencies]
+app-server = { path = "../server", default-features = false }
+next-rs.workspace = true
+serde_json.workspace = true
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "client", "client-legacy", "http1"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }

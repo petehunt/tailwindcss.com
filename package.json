@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack",
-    "build": "next build",
+    "dev": "node scripts/rust-build.mjs && next dev --turbopack",
+    "build": "node scripts/rust-build.mjs && next build && node scripts/rust-build.mjs",
     "start": "next start",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,mdx}\""
@@ -14,8 +14,8 @@
     "@headlessui/react": "0.0.0-insiders.b6f355d1",
     "@heroicons/react": "^2.2.0",
     "@mdx-js/loader": "^3.1.1",
-    "@next/mdx": "16.2.6",
-    "@next/third-parties": "16.2.6",
+    "@next/mdx": "16.3.0-canary.97",
+    "@next/third-parties": "16.3.0-canary.97",
     "@shikijs/transformers": "^1.29.2",
     "@tailwindcss/postcss": "^4.3.3",
     "clsx": "^2.1.1",
@@ -23,10 +23,10 @@
     "feed": "^5.1.0",
     "framer-motion": "^12.20.0",
     "motion": "^12.20.0",
-    "next": "16.2.6",
+    "next": "16.3.0-canary.97",
     "open-graph-scraper-lite": "^2.1.0",
-    "react": "19.2.6",
-    "react-dom": "19.2.6",
+    "react": "19.3.0-canary-28cd4bb0-20260723",
+    "react-dom": "19.3.0-canary-28cd4bb0-20260723",
     "shiki": "^1.29.2",
     "tailwindcss": "^4.3.3"
   },
@@ -36,10 +36,10 @@
     "@types/hast": "^3.0.4",
     "@types/mdx": "^2.0.13",
     "@types/node": "^22.15.33",
-    "@types/react": "19.2.14",
+    "@types/react": "19.2.17",
     "@types/react-dom": "19.2.3",
     "eslint": "^9.39.2",
-    "eslint-config-next": "16.2.6",
+    "eslint-config-next": "16.3.0-canary.97",
     "hast-util-to-jsx-runtime": "^2.3.6",
     "prettier": "^3.9.5",
     "prettier-plugin-svelte": "^4.1.1",
@@ -62,7 +62,7 @@
   "packageManager": "pnpm@9.14.0",
   "pnpm": {
     "overrides": {
-      "@types/react": "19.2.14",
+      "@types/react": "19.2.17",
       "@types/react-dom": "19.2.3"
     }
   }

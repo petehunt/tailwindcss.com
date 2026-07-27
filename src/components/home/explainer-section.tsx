@@ -17,8 +17,8 @@ import {
   TypingAnimation,
 } from "./explainer/animation";
 
-export default function ExplainerSection() {
-  let timeline: EditorKeyframe[] = [
+/// Shared by the section and the hoisted demo.
+const timeline: EditorKeyframe[] = [
     {
       terminal: [
         <React.Fragment key="1">
@@ -100,6 +100,8 @@ export default function ExplainerSection() {
     },
   ];
 
+export default function ExplainerSection() {
+
   return (
     <div className="relative max-w-full">
       <div
@@ -133,63 +135,6 @@ export default function ExplainerSection() {
         </p>
       </GridContainer>
 
-      <GridContainer className="mt-16">
-        <div className="w-full bg-gray-950/5 p-2 dark:bg-white/10">
-          <div className="not-prose">
-            <div className="@container rounded-xl bg-gray-950 in-[figure]:-mx-1 in-[figure]:-mb-1">
-              <div
-                className={clsx(
-                  "rounded-xl p-1 text-sm scheme-dark dark:bg-white/5 dark:inset-ring dark:inset-ring-white/10",
-                )}
-              >
-                <EditorAnimation timeline={timeline}>
-                  <div className="flex w-fit gap-2 p-1 pb-2">
-                    <span className="inline-flex size-3 items-center justify-center rounded-full bg-white/20">
-                      <span
-                        className={clsx(
-                          "inline-flex size-1.5 items-center justify-center rounded-full bg-white/20",
-                          "transition-opacity duration-300 ease-in",
-                          "opacity-0 group-data-modified:opacity-100 group-data-modified:duration-100 group-data-modified:ease-linear",
-                        )}
-                      ></span>
-                    </span>
-                    <span className="size-3 rounded-full bg-white/20"></span>
-                    <span className="size-3 rounded-full bg-white/20"></span>
-                  </div>
-                  <div className="flex w-full flex-col gap-1 lg:h-132.5 lg:flex-row">
-                    <div className="flex flex-col gap-1 lg:w-1/2 xl:w-5/8">
-                      <Panel className="min-h-0 flex-1 max-lg:max-h-76" aria-label="panel, HTML editor, animated">
-                        <Tabs>
-                          <Tab selected className="group-data-modified:italic">
-                            index.html
-                          </Tab>
-                          <Tab>app.css</Tab>
-                          <Tab className="italic">package.json</Tab>
-                        </Tabs>
-                        <HtmlFile className="with-line-numbers" />
-                      </Panel>
-                      <Panel className="h-32 shrink-0 lg:h-46" aria-label="panel, terminal, animated">
-                        <Tabs>
-                          <Tab selected>Terminal</Tab>
-                        </Tabs>
-                        <Terminal />
-                      </Panel>
-                    </div>
-                    <div className="flex h-66 flex-col gap-2.5 lg:h-auto lg:w-1/2 xl:w-3/8">
-                      <Panel className="h-full" aria-label="panel, built CSS, animated">
-                        <Tabs>
-                          <Tab selected>build.css</Tab>
-                        </Tabs>
-                        <BuiltCss className="with-line-numbers" timeline={timeline} />
-                      </Panel>
-                    </div>
-                  </div>
-                </EditorAnimation>
-              </div>
-            </div>
-          </div>
-        </div>
-      </GridContainer>
     </div>
   );
 }
@@ -446,5 +391,75 @@ function Tab({ className, selected, children }: { className?: string; selected?:
     >
       {children}
     </button>
+  );
+}
+
+
+/**
+ * The animated editor/terminal demo, hoisted out of `ExplainerSection`.
+ *
+ * Everything around it is static markup that a Rust island now renders; this is
+ * the part that genuinely needs React. It stays a Server Component — its
+ * children (`HtmlFile`, `Terminal`, `BuiltCss`) are async and run Tailwind at
+ * render time, so it cannot become a client island. `EditorAnimation` inside it
+ * is already `'use client'` and hydrates on its own.
+ */
+export async function ExplainerDemo() {
+  return (
+        <div className="w-full bg-gray-950/5 p-2 dark:bg-white/10">
+          <div className="not-prose">
+            <div className="@container rounded-xl bg-gray-950 in-[figure]:-mx-1 in-[figure]:-mb-1">
+              <div
+                className={clsx(
+                  "rounded-xl p-1 text-sm scheme-dark dark:bg-white/5 dark:inset-ring dark:inset-ring-white/10",
+                )}
+              >
+                <EditorAnimation timeline={timeline}>
+                  <div className="flex w-fit gap-2 p-1 pb-2">
+                    <span className="inline-flex size-3 items-center justify-center rounded-full bg-white/20">
+                      <span
+                        className={clsx(
+                          "inline-flex size-1.5 items-center justify-center rounded-full bg-white/20",
+                          "transition-opacity duration-300 ease-in",
+                          "opacity-0 group-data-modified:opacity-100 group-data-modified:duration-100 group-data-modified:ease-linear",
+                        )}
+                      ></span>
+                    </span>
+                    <span className="size-3 rounded-full bg-white/20"></span>
+                    <span className="size-3 rounded-full bg-white/20"></span>
+                  </div>
+                  <div className="flex w-full flex-col gap-1 lg:h-132.5 lg:flex-row">
+                    <div className="flex flex-col gap-1 lg:w-1/2 xl:w-5/8">
+                      <Panel className="min-h-0 flex-1 max-lg:max-h-76" aria-label="panel, HTML editor, animated">
+                        <Tabs>
+                          <Tab selected className="group-data-modified:italic">
+                            index.html
+                          </Tab>
+                          <Tab>app.css</Tab>
+                          <Tab className="italic">package.json</Tab>
+                        </Tabs>
+                        <HtmlFile className="with-line-numbers" />
+                      </Panel>
+                      <Panel className="h-32 shrink-0 lg:h-46" aria-label="panel, terminal, animated">
+                        <Tabs>
+                          <Tab selected>Terminal</Tab>
+                        </Tabs>
+                        <Terminal />
+                      </Panel>
+                    </div>
+                    <div className="flex h-66 flex-col gap-2.5 lg:h-auto lg:w-1/2 xl:w-3/8">
+                      <Panel className="h-full" aria-label="panel, built CSS, animated">
+                        <Tabs>
+                          <Tab selected>build.css</Tab>
+                        </Tabs>
+                        <BuiltCss className="with-line-numbers" timeline={timeline} />
+                      </Panel>
+                    </div>
+                  </div>
+                </EditorAnimation>
+              </div>
+            </div>
+          </div>
+        </div>
   );
 }
